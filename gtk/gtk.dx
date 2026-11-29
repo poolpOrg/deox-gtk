@@ -1,0 +1,339 @@
+// Package gtk is a safe layer over GTK 4 for what a first program
+// uses: an application, a window, a box, a label, a button and an
+// entry, with signals as closures (docs/gui.md in poolpOrg/deox).
+//
+// GTK is not thread-safe: every function here panics outside the main
+// thread, so an interface runs inside runtime.main_thread, as
+// gtk.app does for you. A task that has an answer for the interface
+// posts it to a Mailbox, which runs the mailbox's closure on the main
+// thread, from GTK's loop.
+//
+//   gtk.app("org.example.Hello", fn(a: gtk.App) {
+//       let w = a.window("hello")
+//       let b = gtk.button("click")
+//       b.on_click(fn() { print("clicked") })
+//       w.set_child(b.widget())
+//       w.present()
+//   })
+import "ffi"
+import "runtime"
+import c "gtk/gtk.h"
+
+link "pkg-config:gtk4"
+
+// What the header binds under glib's and gio's names, which `deox
+// bind` leaves out of gtk/gtk.h's package: declared here with the
+// callbacks typed as the trampolines below are.
+extern "c" fn g_signal_connect_data(instance: *ffi.c_void, signal: *ffi.c_char, handler: extern "c" fn(*ffi.c_void, *ffi.c_void), data: *ffi.c_void, notify: extern "c" fn(*ffi.c_void, *ffi.c_void), flags: ffi.c_int) -> ffi.c_ulong
+extern "c" fn g_idle_add_full(priority: ffi.c_int, f: extern "c" fn(*ffi.c_void) -> ffi.c_int, data: *ffi.c_void, notify: *ffi.c_void) -> ffi.c_uint
+extern "c" fn g_application_run(app: *ffi.c_void, argc: ffi.c_int, argv: *ffi.c_void) -> ffi.c_int
+extern "c" fn g_application_quit(app: *ffi.c_void)
+extern "c" fn g_object_unref(object: *ffi.c_void)
+extern "c" fn g_main_context_iteration(context: *ffi.c_void, may_block: ffi.c_int) -> ffi.c_int
+
+// G_APPLICATION_DEFAULT_FLAGS, GTK_ORIENTATION_VERTICAL and
+// G_PRIORITY_DEFAULT_IDLE.
+let default_flags: ffi.c_int = 0
+let vertical: ffi.c_int = 1
+let idle_priority: ffi.c_int = 200
+
+fn on_main(what: string) {
+    if !runtime.is_main_thread() {
+        panic(f"gtk.{what}: called outside the main thread; GTK is not thread-safe, so run the interface inside runtime.main_thread (gtk.app does), and post to a gtk.Mailbox from other tasks")
+    }
+}
+
+// ---- signals
+
+// What a signal's user_data names: the closure to call.
+struct Callback {
+    f: fn()
+}
+
+fn trampoline(instance: *ffi.c_void, data: *ffi.c_void) {
+    let cb = ffi.Handle[Callback].get(data)
+    cb.f()
+}
+
+// GTK's destroy notify for the closure: the handle goes with it.
+fn release(data: *ffi.c_void, closure: *ffi.c_void) {
+    ffi.Handle[Callback].from_ptr(data).release()
+}
+
+fn connect(instance: *ffi.c_void, signal: string, f: own fn()) {
+    let h = ffi.Handle[Callback].new(ref mut Callback{ f: f })
+    let name = ffi.to_cstring(signal)
+    unsafe { discard g_signal_connect_data(instance, name.ptr(), trampoline, h.ptr(), release, 0 as ffi.c_int) }
+}
+
+// ---- widgets
+
+/// Any widget, to put in a window or a box.
+pub struct Widget {
+    p: *mut c._GtkWidget
+}
+
+fn (w: Widget) void() -> *ffi.c_void {
+    unsafe { return ffi.as_void[c._GtkWidget](w.p) }
+}
+
+/// Whether the widget is shown.
+pub fn (w: Widget) visible() -> bool {
+    on_main("Widget.visible")
+    unsafe { return c.gtk_widget_get_visible(w.p) != 0 as ffi.c_int }
+}
+
+/// A top-level window.
+pub struct Window {
+    w: Widget
+}
+
+fn (w: Window) win() -> *mut c._GtkWindow {
+    unsafe { return ffi.as_ptr[c._GtkWindow](w.w.void()) }
+}
+
+/// The window as a widget.
+pub fn (w: Window) widget() -> Widget { return w.w.copy() }
+
+/// Puts child in the window, in place of what was there.
+pub fn (w: Window) set_child(child: Widget) {
+    on_main("Window.set_child")
+    unsafe { c.gtk_window_set_child(w.win(), child.p) }
+}
+
+/// The window's title.
+pub fn (w: Window) title() -> string {
+    on_main("Window.title")
+    unsafe { return ffi.from_cstring(c.gtk_window_get_title(w.win())) }
+}
+
+/// Shows the window and raises it.
+pub fn (w: Window) present() {
+    on_main("Window.present")
+    unsafe { c.gtk_window_present(w.win()) }
+}
+
+/// Closes the window. An application ends when its last one is closed.
+pub fn (w: Window) close() {
+    on_main("Window.close")
+    unsafe { c.gtk_window_close(w.win()) }
+}
+
+/// A window of its own, outside an application, titled title.
+pub fn window(title: string) -> Window {
+    on_main("window")
+    unsafe {
+        let w = Window{ w: Widget{ p: c.gtk_window_new() } }
+        let t = ffi.to_cstring(title)
+        c.gtk_window_set_title(w.win(), t.ptr())
+        return w
+    }
+}
+
+/// Widgets one under the other.
+pub struct Box {
+    w: Widget
+}
+
+/// A box that stacks its children with spacing pixels between them.
+pub fn vbox(spacing: int) -> Box {
+    on_main("vbox")
+    unsafe { return Box{ w: Widget{ p: c.gtk_box_new(vertical, spacing as ffi.c_int) } } }
+}
+
+/// The box as a widget.
+pub fn (b: Box) widget() -> Widget { return b.w.copy() }
+
+/// Adds child under the box's last one.
+pub fn (b: Box) append(child: Widget) {
+    on_main("Box.append")
+    unsafe { c.gtk_box_append(ffi.as_ptr[c._GtkBox](b.w.void()), child.p) }
+}
+
+/// A line of text.
+pub struct Label {
+    w: Widget
+}
+
+/// A label that shows text.
+pub fn label(text: string) -> Label {
+    on_main("label")
+    let t = ffi.to_cstring(text)
+    unsafe { return Label{ w: Widget{ p: c.gtk_label_new(t.ptr()) } } }
+}
+
+/// The label as a widget.
+pub fn (l: Label) widget() -> Widget { return l.w.copy() }
+
+/// What the label shows.
+pub fn (l: Label) text() -> string {
+    on_main("Label.text")
+    unsafe { return ffi.from_cstring(c.gtk_label_get_text(ffi.as_ptr[c._GtkLabel](l.w.void()))) }
+}
+
+/// Makes the label show text.
+pub fn (l: Label) set_text(text: string) {
+    on_main("Label.set_text")
+    let t = ffi.to_cstring(text)
+    unsafe { c.gtk_label_set_text(ffi.as_ptr[c._GtkLabel](l.w.void()), t.ptr()) }
+}
+
+/// A button with a label.
+pub struct Button {
+    w: Widget
+}
+
+/// A button that reads text.
+pub fn button(text: string) -> Button {
+    on_main("button")
+    let t = ffi.to_cstring(text)
+    unsafe { return Button{ w: Widget{ p: c.gtk_button_new_with_label(t.ptr()) } } }
+}
+
+/// The button as a widget.
+pub fn (b: Button) widget() -> Widget { return b.w.copy() }
+
+/// Calls f on the main thread each time the button is clicked, for as
+/// long as the button lives.
+pub fn (b: Button) on_click(f: own fn()) {
+    on_main("Button.on_click")
+    connect(b.w.void(), "clicked", f)
+}
+
+/// Clicks the button as a key press would: a shown button is pressed
+/// for a moment, so the click comes from GTK's loop once that is over
+/// (run_until waits for it); a button not shown yet is not clicked.
+pub fn (b: Button) activate() {
+    on_main("Button.activate")
+    unsafe { discard c.gtk_widget_activate(b.w.p) }
+}
+
+/// A one-line text field.
+pub struct Entry {
+    w: Widget
+}
+
+/// An empty entry.
+pub fn entry() -> Entry {
+    on_main("entry")
+    unsafe { return Entry{ w: Widget{ p: c.gtk_entry_new() } } }
+}
+
+/// The entry as a widget.
+pub fn (e: Entry) widget() -> Widget { return e.w.copy() }
+
+/// What is typed in the entry.
+pub fn (e: Entry) text() -> string {
+    on_main("Entry.text")
+    unsafe { return ffi.from_cstring(c.gtk_editable_get_text(ffi.as_ptr[c._GtkEditable](e.w.void()))) }
+}
+
+/// Replaces what is typed in the entry with text.
+pub fn (e: Entry) set_text(text: string) {
+    on_main("Entry.set_text")
+    let t = ffi.to_cstring(text)
+    unsafe { c.gtk_editable_set_text(ffi.as_ptr[c._GtkEditable](e.w.void()), t.ptr()) }
+}
+
+// ---- the application and its loop
+
+/// A running application, as its activate closure is given it.
+pub struct App {
+    p: *mut c._GtkApplication
+}
+
+/// A window that belongs to the application, titled title.
+pub fn (a: App) window(title: string) -> Window {
+    on_main("App.window")
+    unsafe {
+        let w = Window{ w: Widget{ p: c.gtk_application_window_new(a.p) } }
+        let t = ffi.to_cstring(title)
+        c.gtk_window_set_title(w.win(), t.ptr())
+        return w
+    }
+}
+
+/// Ends the application's loop: app returns.
+pub fn (a: App) quit() {
+    on_main("App.quit")
+    unsafe { g_application_quit(ffi.as_void[c._GtkApplication](a.p)) }
+}
+
+// The activate closure, held by a count so that the signal's closure,
+// which GTK may call more than once, does not move it.
+struct Activate {
+    f: fn(App)
+}
+
+/// Runs an application named id on the main thread: activate builds
+/// its windows, and app returns, with GTK's status, once the last is
+/// closed or quit is called. id is a reverse domain name,
+/// "org.example.Counter".
+pub fn app(id: string, activate: own fn(App)) -> int {
+    let act = ref mut Activate{ f: activate }
+    return runtime.main_thread_get(fn() -> int {
+        unsafe {
+            let name = ffi.to_cstring(id)
+            let p = c.gtk_application_new(name.ptr(), default_flags)
+            let a = App{ p: p }
+            let void = ffi.as_void[c._GtkApplication](p)
+            let held = act.copy()
+            connect(void, "activate", fn() { held.f(a.copy()) })
+            let status = g_application_run(void, 0 as ffi.c_int, nil)
+            g_object_unref(void)
+            return status as int
+        }
+    })
+}
+
+/// Runs GTK's loop, one event at a time and waiting for each, until
+/// done returns true: for a test that clicks and waits for the answer,
+/// or a program that keeps its own loop.
+pub fn run_until(done: fn() -> bool) {
+    on_main("run_until")
+    while !done() {
+        unsafe { discard g_main_context_iteration(nil, 1 as ffi.c_int) }
+    }
+}
+
+// ---- answers from other tasks
+
+// The main thread's side of a mailbox.
+struct Inbox {
+    ch: chan string
+    on: fn(string)
+}
+
+/// Where a task posts strings for the interface: each one is given to
+/// the mailbox's closure on the main thread, from GTK's loop.
+pub struct Mailbox {
+    ch: chan string
+    h: ffi.Handle[Inbox]
+}
+
+fn deliver(data: *ffi.c_void) -> ffi.c_int {
+    let inbox = ffi.Handle[Inbox].get(data)
+    select {
+        case m := <-inbox.ch: if let Some(s) = m { inbox.on(s) }
+        default:              { }
+    }
+    // G_SOURCE_REMOVE: one call for each post.
+    return 0 as ffi.c_int
+}
+
+/// A mailbox whose posts on runs, on the main thread. Made there, by
+/// the task that runs the interface; a copy goes to each task that
+/// posts.
+pub fn mailbox(on: own fn(string)) -> Mailbox {
+    on_main("mailbox")
+    let ch = chan string(64)
+    let h = ffi.Handle[Inbox].new(ref mut Inbox{ ch: ch.copy(), on: on })
+    return Mailbox{ ch: ch, h: h }
+}
+
+/// Posts msg from any task: GTK's loop hands it to the mailbox's
+/// closure. It waits while 64 posts are not yet delivered.
+pub fn (m: Mailbox) post(msg: own string) {
+    m.ch <- msg
+    unsafe { discard g_idle_add_full(idle_priority, deliver, m.h.ptr(), nil) }
+}
