@@ -8,7 +8,7 @@ signals as closures.
 ```
 // deox.mod
 module example.com/hello
-require github.com/poolpOrg/deox-gtk https://github.com/poolpOrg/deox-gtk.git v0.1.0
+require github.com/poolpOrg/deox-gtk https://github.com/poolpOrg/deox-gtk.git v0.2.0
 ```
 
 ```

@@ -314,8 +314,8 @@ pub struct Mailbox {
 fn deliver(data: *ffi.c_void) -> ffi.c_int {
     let inbox = ffi.Handle[Inbox].get(data)
     select {
-        case m := <-inbox.ch: if let Some(s) = m { inbox.on(s) }
-        default:              { }
+        m = <-inbox.ch => if let Some(s) = m { inbox.on(s) }
+        _              => {}
     }
     // G_SOURCE_REMOVE: one call for each post.
     return 0 as ffi.c_int
