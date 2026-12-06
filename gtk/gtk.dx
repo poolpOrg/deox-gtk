@@ -11,7 +11,7 @@
 //   gtk.app("org.example.Hello", fn(a: gtk.App) {
 //       let w = a.window("hello")
 //       let b = gtk.button("click")
-//       b.on_click(fn() { print("clicked") })
+//       b.on_click(fn() { println("clicked") })
 //       w.set_child(b.widget())
 //       w.present()
 //   })
