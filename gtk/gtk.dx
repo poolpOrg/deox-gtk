@@ -327,7 +327,7 @@ fn deliver(data: *ffi.c_void) -> ffi.c_int {
 pub fn mailbox(on: own fn(string)) -> Mailbox {
     on_main("mailbox")
     let ch = chan string(64)
-    let h = ffi.Handle[Inbox].new(ref mut Inbox{ ch: ch.copy(), on: on })
+    let h = ffi.Handle[Inbox].new(ref mut Inbox{ ch: ch, on: on })
     return Mailbox{ ch: ch, h: h }
 }
 
