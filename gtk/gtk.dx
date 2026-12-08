@@ -60,7 +60,7 @@ fn release(data: *ffi.c_void, closure: *ffi.c_void) {
     ffi.Handle[Callback].from_ptr(data).release()
 }
 
-fn connect(instance: *ffi.c_void, signal: string, f: own fn()) {
+fn connect(instance: *ffi.c_void, signal: string, f: fn()) {
     let h = ffi.Handle[Callback].new(ref mut Callback{ f: f })
     let name = ffi.to_cstring(signal)
     unsafe { discard g_signal_connect_data(instance, name.ptr(), trampoline, h.ptr(), release, 0 as ffi.c_int) }
@@ -195,7 +195,7 @@ pub fn (b: Button) widget() -> Widget { return b.w.copy() }
 
 /// Calls f on the main thread each time the button is clicked, for as
 /// long as the button lives.
-pub fn (b: Button) on_click(f: own fn()) {
+pub fn (b: Button) on_click(f: fn()) {
     on_main("Button.on_click")
     connect(b.w.void(), "clicked", f)
 }
@@ -269,7 +269,7 @@ struct Activate {
 /// its windows, and app returns, with GTK's status, once the last is
 /// closed or quit is called. id is a reverse domain name,
 /// "org.example.Counter".
-pub fn app(id: string, activate: own fn(App)) -> int {
+pub fn app(id: string, activate: fn(App)) -> int {
     let act = ref mut Activate{ f: activate }
     return runtime.main_thread_get(fn() -> int {
         unsafe {
@@ -324,7 +324,7 @@ fn deliver(data: *ffi.c_void) -> ffi.c_int {
 /// A mailbox whose posts on runs, on the main thread. Made there, by
 /// the task that runs the interface; a copy goes to each task that
 /// posts.
-pub fn mailbox(on: own fn(string)) -> Mailbox {
+pub fn mailbox(on: fn(string)) -> Mailbox {
     on_main("mailbox")
     let ch = chan string(64)
     let h = ffi.Handle[Inbox].new(ref mut Inbox{ ch: ch, on: on })
@@ -333,7 +333,7 @@ pub fn mailbox(on: own fn(string)) -> Mailbox {
 
 /// Posts msg from any task: GTK's loop hands it to the mailbox's
 /// closure. It waits while 64 posts are not yet delivered.
-pub fn (m: Mailbox) post(msg: own string) {
+pub fn (m: Mailbox) post(msg: string) {
     m.ch <- msg
     unsafe { discard g_idle_add_full(idle_priority, deliver, m.h.ptr(), nil) }
 }
