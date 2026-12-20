@@ -61,7 +61,7 @@ fn release(data: *ffi.c_void, closure: *ffi.c_void) {
 }
 
 fn connect(instance: *ffi.c_void, signal: string, f: fn()) {
-    let h = ffi.Handle[Callback].new(ref mut Callback{ f: f })
+    let h = ffi.Handle[Callback].new(shared Callback{ f: f })
     let name = ffi.to_cstring(signal)
     unsafe { discard g_signal_connect_data(instance, name.ptr(), trampoline, h.ptr(), release, 0 as ffi.c_int) }
 }
@@ -270,7 +270,7 @@ struct Activate {
 /// closed or quit is called. id is a reverse domain name,
 /// "org.example.Counter".
 pub fn app(id: string, activate: fn(App)) -> int {
-    let act = ref mut Activate{ f: activate }
+    let act = shared Activate{ f: activate }
     return runtime.main_thread_get(fn() -> int {
         unsafe {
             let name = ffi.to_cstring(id)
@@ -327,7 +327,7 @@ fn deliver(data: *ffi.c_void) -> ffi.c_int {
 pub fn mailbox(on: fn(string)) -> Mailbox {
     on_main("mailbox")
     let ch = chan string(64)
-    let h = ffi.Handle[Inbox].new(ref mut Inbox{ ch: ch, on: on })
+    let h = ffi.Handle[Inbox].new(shared Inbox{ ch: ch, on: on })
     return Mailbox{ ch: ch, h: h }
 }
 
